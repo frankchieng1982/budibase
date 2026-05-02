@@ -13,7 +13,18 @@
   import { automationStore } from "@/stores/builder"
   import { licensing, auth } from "@/stores/portal"
   import { createPaginationStore } from "@/helpers/pagination"
-  import { onMount, onDestroy } from "svelte"
+  import {
+    FAILURE_STATUSES,
+    QUICK_FILTER_OPTIONS,
+    applyQuickFilter as applyQuickFilterFromHelper,
+    parseFilterParamsFromSearchParams,
+    buildSearchParamsFromFilterState,
+    formatDuration as formatDurationFromHelper,
+    resolveEffectiveFilterParams,
+    type QuickFilterValue,
+    type AutomationLogFilterState,
+  } from "@/helpers/automations/logFilters"
+  import { onMount } from "svelte"
   import dayjs from "dayjs"
   import StatusRenderer from "@/settings/pages/automations/_components/StatusRenderer.svelte"
   import { AutomationStatus } from "@budibase/types"
@@ -22,27 +33,22 @@
   export let onSelectLog = () => {}
   export let selectedLog = null
 
-  const ERROR = AutomationStatus.ERROR
-  const SUCCESS = AutomationStatus.SUCCESS
-  const STOPPED = AutomationStatus.STOPPED
-  const STOPPED_ERROR = AutomationStatus.STOPPED_ERROR
-  const TIMED_OUT = AutomationStatus.TIMED_OUT
-
-  const FAILURE_STATUSES = [ERROR, STOPPED_ERROR, TIMED_OUT]
-
   let pageInfo = createPaginationStore()
   let runHistory = null
-  let status = null
-  let statuses = null
-  let timeRange = null
   let loaded = false
   let totalLogs = 0
   let showAdvancedFilters = false
 
-  let durationGte = null
-  let durationLte = null
-  let hasRetry = false
-  let attemptGte = null
+  let filterState: AutomationLogFilterState = {
+    status: undefined,
+    statuses: undefined,
+    timeRange: undefined,
+    quickFilter: undefined,
+    durationGte: undefined,
+    durationLte: undefined,
+    hasRetry: false,
+    attemptGte: undefined,
+  }
 
   const AUTOMATION_LOG_PAGE_SIZE = 10
 
@@ -56,13 +62,13 @@
     { value: "5-m", label: "Past 5 mins" },
   ]
 
-  const quickFilterOptions = [
-    { value: null, label: "All runs" },
-    { value: "failures", label: "Failures only" },
-    { value: "success", label: "Success only" },
+  const statusOptions = [
+    { value: AutomationStatus.SUCCESS, label: "Success" },
+    { value: AutomationStatus.ERROR, label: "Error" },
+    { value: AutomationStatus.STOPPED, label: "Stopped" },
+    { value: AutomationStatus.STOPPED_ERROR, label: "Stopped - Error" },
+    { value: AutomationStatus.TIMED_OUT, label: "Timed out" },
   ]
-
-  let quickFilter = null
 
   $: automationLogRetentionDays =
     $licensing.license?.quotas?.constant?.automationLogRetentionDays?.value || 1
@@ -87,132 +93,122 @@
   $: showUpgradeButton =
     !$licensing.isEnterprisePlan && $auth?.user?.accountPortalAccess
 
-  const statusOptions = [
-    { value: SUCCESS, label: "Success" },
-    { value: ERROR, label: "Error" },
-    { value: STOPPED, label: "Stopped" },
-    { value: STOPPED_ERROR, label: "Stopped - Error" },
-    { value: TIMED_OUT, label: "Timed out" },
-  ]
+  $: effectiveParams = resolveEffectiveFilterParams(filterState)
 
-  function getUrlParams() {
+  $: {
+    const { status, statuses } = effectiveParams
+    filterState.status = status
+    filterState.statuses = statuses
+  }
+
+  function getUrlParams(): Partial<AutomationLogFilterState> {
     const params = new URLSearchParams(window.location.search)
-    return {
-      status: params.get("status") || null,
-      timeRange: params.get("timeRange") || null,
-      quickFilter: params.get("quickFilter") || null,
-      durationGte: params.get("durationGte")
-        ? parseInt(params.get("durationGte"))
-        : null,
-      durationLte: params.get("durationLte")
-        ? parseInt(params.get("durationLte"))
-        : null,
-      hasRetry: params.get("hasRetry") === "true",
-      attemptGte: params.get("attemptGte")
-        ? parseInt(params.get("attemptGte"))
-        : null,
-    }
+    return parseFilterParamsFromSearchParams(params)
   }
 
   function updateUrlParams() {
-    const params = new URLSearchParams()
-    if (status) params.set("status", status)
-    if (timeRange) params.set("timeRange", timeRange)
-    if (quickFilter) params.set("quickFilter", quickFilter)
-    if (durationGte !== null) params.set("durationGte", durationGte.toString())
-    if (durationLte !== null) params.set("durationLte", durationLte.toString())
-    if (hasRetry) params.set("hasRetry", "true")
-    if (attemptGte !== null) params.set("attemptGte", attemptGte.toString())
-
+    const params = buildSearchParamsFromFilterState(filterState)
     const newUrl = `${window.location.pathname}${params.toString() ? "?" + params.toString() : ""}`
     window.history.replaceState({}, "", newUrl)
   }
 
   function loadFiltersFromUrl() {
     const params = getUrlParams()
-    status = params.status
-    timeRange = params.timeRange
-    quickFilter = params.quickFilter
-    durationGte = params.durationGte
-    durationLte = params.durationLte
-    hasRetry = params.hasRetry
-    attemptGte = params.attemptGte
+    filterState = {
+      status: params.status,
+      statuses: params.statuses,
+      timeRange: params.timeRange,
+      quickFilter: params.quickFilter as QuickFilterValue,
+      durationGte: params.durationGte,
+      durationLte: params.durationLte,
+      hasRetry: params.hasRetry || false,
+      attemptGte: params.attemptGte,
+    }
 
-    applyQuickFilter()
-  }
-
-  function applyQuickFilter() {
-    if (quickFilter === "failures") {
-      statuses = [...FAILURE_STATUSES]
-      status = null
-    } else if (quickFilter === "success") {
-      statuses = null
-      status = SUCCESS
-    } else {
-      statuses = null
+    if (filterState.quickFilter) {
+      const result = applyQuickFilterFromHelper(filterState.quickFilter)
+      filterState.status = result.status
+      filterState.statuses = result.statuses
     }
   }
 
-  $: if (quickFilter !== undefined) {
-    applyQuickFilter()
+  function syncQuickFilterToState() {
+    if (filterState.quickFilter) {
+      const result = applyQuickFilterFromHelper(filterState.quickFilter)
+      filterState.status = result.status
+      filterState.statuses = result.statuses
+    }
   }
 
-  $: pageInfo.reset(), status, timeRange, quickFilter, durationGte, durationLte, hasRetry, attemptGte
+  function getAttemptGteForFetch(): number | undefined {
+    if (filterState.attemptGte !== undefined && filterState.attemptGte > 0) {
+      return filterState.attemptGte
+    }
+    if (filterState.hasRetry) {
+      return 1
+    }
+    return undefined
+  }
+
+  $: syncQuickFilterToState()
+
+  $: pageInfo.reset(),
+    filterState.status,
+    filterState.timeRange,
+    filterState.quickFilter,
+    filterState.durationGte,
+    filterState.durationLte,
+    filterState.hasRetry,
+    filterState.attemptGte
+
   $: page = $pageInfo.page
-  $: fetchLogs(
-    automation._id,
-    status,
-    statuses,
-    page,
-    timeRange,
-    durationGte,
-    durationLte,
-    hasRetry ? 1 : null
-  )
+  $: fetchLogs(automation._id, page, true)
   $: if (loaded) {
     updateUrlParams()
   }
 
   async function fetchLogs(
-    automationId,
-    status,
-    statuses,
-    page,
-    timeRange,
-    durationGte,
-    durationLte,
-    attemptGte,
+    automationId: string,
+    page: string | undefined,
     force = false
   ) {
     if (!force && !loaded) {
       return
     }
     let startDate = null
-    if (timeRange) {
-      const [length, units] = timeRange.split("-")
+    if (filterState.timeRange) {
+      const [length, units] = filterState.timeRange.split("-")
       startDate = dayjs().subtract(length, units)
     }
 
-    const logOptions = {
+    const attemptGteForFetch = getAttemptGteForFetch()
+
+    const logOptions: any = {
       automationId,
       page,
       startDate,
     }
 
-    if (statuses && statuses.length > 0) {
-      logOptions.statuses = statuses
-    } else if (status) {
-      logOptions.status = status
+    if (filterState.statuses && filterState.statuses.length > 0) {
+      logOptions.statuses = filterState.statuses
+    } else if (filterState.status) {
+      logOptions.status = filterState.status
     }
 
-    if (durationGte !== null && !isNaN(durationGte)) {
-      logOptions.durationGte = durationGte
+    if (
+      filterState.durationGte !== undefined &&
+      !isNaN(filterState.durationGte)
+    ) {
+      logOptions.durationGte = filterState.durationGte
     }
-    if (durationLte !== null && !isNaN(durationLte)) {
-      logOptions.durationLte = durationLte
+    if (
+      filterState.durationLte !== undefined &&
+      !isNaN(filterState.durationLte)
+    ) {
+      logOptions.durationLte = filterState.durationLte
     }
-    if (attemptGte !== null && !isNaN(attemptGte)) {
-      logOptions.attemptGte = attemptGte
+    if (attemptGteForFetch !== undefined) {
+      logOptions.attemptGte = attemptGteForFetch
     }
 
     try {
@@ -226,26 +222,22 @@
     }
   }
 
-  function formatDuration(ms) {
-    if (ms === undefined || ms === null) return ""
-    if (ms < 1000) return `${ms}ms`
-    if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`
-    return `${(ms / 60000).toFixed(1)}m`
+  function formatDuration(ms: number | undefined | null): string {
+    return formatDurationFromHelper(ms)
+  }
+
+  function handleHasRetryChange(newValue: boolean) {
+    filterState.hasRetry = newValue
+    if (newValue) {
+      filterState.attemptGte = 1
+    } else {
+      filterState.attemptGte = undefined
+    }
   }
 
   onMount(async () => {
     loadFiltersFromUrl()
-    await fetchLogs(
-      automation._id,
-      status,
-      statuses,
-      0,
-      timeRange,
-      durationGte,
-      durationLte,
-      hasRetry ? 1 : null,
-      true
-    )
+    await fetchLogs(automation._id, undefined, true)
     loaded = true
   })
 </script>
@@ -258,8 +250,8 @@
         <Select
           placeholder="Quick filter"
           label="Quick filter"
-          bind:value={quickFilter}
-          options={quickFilterOptions}
+          bind:value={filterState.quickFilter}
+          options={QUICK_FILTER_OPTIONS}
         />
       </div>
 
@@ -268,16 +260,16 @@
           <Select
             placeholder="All statuses"
             label="Status"
-            bind:value={status}
+            bind:value={filterState.status}
             options={statusOptions}
-            disabled={quickFilter !== null}
+            disabled={filterState.quickFilter !== undefined && filterState.quickFilter !== null}
           />
         </div>
         <div class="filter-group">
           <Select
             placeholder="All time"
             label="Date range"
-            bind:value={timeRange}
+            bind:value={filterState.timeRange}
             options={timeOptions}
           />
         </div>
@@ -300,15 +292,8 @@
             <div class="filter-group">
               <Toggle
                 text="With retries only"
-                value={hasRetry}
-                on:change={e => {
-                  hasRetry = e.detail
-                  if (hasRetry) {
-                    attemptGte = 1
-                  } else {
-                    attemptGte = null
-                  }
-                }}
+                value={filterState.hasRetry}
+                on:change={e => handleHasRetryChange(e.detail)}
               />
             </div>
           </div>
@@ -320,13 +305,13 @@
                 <TextInput
                   placeholder="Min"
                   type="number"
-                  bind:value={durationGte}
+                  bind:value={filterState.durationGte}
                 />
                 <span class="separator">-</span>
                 <TextInput
                   placeholder="Max"
                   type="number"
-                  bind:value={durationLte}
+                  bind:value={filterState.durationLte}
                 />
               </div>
             </div>
