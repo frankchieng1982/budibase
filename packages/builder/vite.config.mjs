@@ -43,14 +43,16 @@ const copyFonts = dest =>
 
 export default defineConfig(({ mode }) => {
   const isProduction = mode === "production"
+  const isTest = mode === "test"
   const env = loadEnv(mode, process.cwd())
   const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-  // Plugins to only run in dev
   const devOnlyPlugins = [
-    // Copy fonts to an additional path so that svelte's automatic
-    // prefixing of the base URL path can still resolve assets
     copyFonts("builder/fonts"),
+  ]
+
+  const nonTestPlugins = [
+    copyFonts("fonts"),
   ]
 
   return {
@@ -79,12 +81,9 @@ export default defineConfig(({ mode }) => {
     plugins: [
       typescript({ outDir: "../server/builder/dist" }),
       svelte({
-        // Ensure this package's Svelte config is used
         configFile: path.resolve(__dirname, "svelte.config.mjs"),
         emitCss: true,
-        // HMR is enabled automatically in dev; prefer compilerOptions.hmr (see svelte.config.mjs)
         onwarn: (warning, handler) => {
-          // Ignore some warnings
           if (!ignoredWarnings.includes(warning.code)) {
             handler(warning)
           }
@@ -97,8 +96,8 @@ export default defineConfig(({ mode }) => {
         ),
         "process.env.POSTHOG_TOKEN": JSON.stringify(process.env.POSTHOG_TOKEN),
       }),
-      copyFonts("fonts"),
-      ...(isProduction ? [] : devOnlyPlugins),
+      ...(isTest ? [] : nonTestPlugins),
+      ...(isProduction || isTest ? [] : devOnlyPlugins),
     ],
     optimizeDeps: {
       // Let vite-plugin-svelte manage Svelte library prebundling

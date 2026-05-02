@@ -245,25 +245,25 @@ describe("filter testing", () => {
   beforeAll(async () => {
     newApp()
     await generateAutomationLog(automationId, {
-      date: daysAgo(0),
+      date: daysAgo(4),
       status: AutomationStatus.SUCCESS,
       durationMs: 500,
       attempt: 0,
     })
     await generateAutomationLog(automationId, {
-      date: daysAgo(0),
+      date: daysAgo(3),
       status: AutomationStatus.ERROR,
       durationMs: 1500,
       attempt: 0,
     })
     await generateAutomationLog(automationId, {
-      date: daysAgo(0),
+      date: daysAgo(2),
       status: AutomationStatus.STOPPED_ERROR,
       durationMs: 3000,
       attempt: 2,
     })
     await generateAutomationLog(automationId, {
-      date: daysAgo(0),
+      date: daysAgo(1),
       status: AutomationStatus.TIMED_OUT,
       durationMs: 10000,
       attempt: 3,

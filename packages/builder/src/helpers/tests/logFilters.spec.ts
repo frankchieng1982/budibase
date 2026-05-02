@@ -9,7 +9,7 @@ import {
   formatDuration,
   resolveEffectiveFilterParams,
   type AutomationLogFilterState,
-} from "../logFilters"
+} from "../automations/logFilters"
 
 describe("logFilters helper", () => {
   describe("FAILURE_STATUSES", () => {

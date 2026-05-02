@@ -4,14 +4,7 @@ import { automationStore } from "../automations"
 import { type AutomationBlockRef } from "@/types/automations"
 import { nestedLoopBranchAutomation } from "@/test/automationFixtures"
 import { AutomationStatus } from "@budibase/types"
-
-const mockGetAutomationLogs = vi.fn().mockResolvedValue({
-  data: [],
-  hasNextPage: false,
-  nextPage: undefined,
-  totalLogs: 0,
-  totalRows: 0,
-})
+import { API } from "@/api"
 
 vi.mock("@/stores/builder", () => {
   return {
@@ -23,13 +16,17 @@ vi.mock("@/stores/builder", () => {
   }
 })
 
-vi.mock("@/api", () => {
-  return {
-    API: {
-      getAutomationLogs: mockGetAutomationLogs,
-    },
-  }
-})
+vi.mock("@/api", () => ({
+  API: {
+    getAutomationLogs: vi.fn().mockResolvedValue({
+      data: [],
+      hasNextPage: false,
+      nextPage: undefined,
+      totalLogs: 0,
+      totalRows: 0,
+    }),
+  },
+}))
 
 interface TestBlockRef extends AutomationBlockRef {
   isLoopV2Child?: boolean
@@ -37,7 +34,7 @@ interface TestBlockRef extends AutomationBlockRef {
 
 describe("automation store", () => {
   beforeEach(() => {
-    mockGetAutomationLogs.mockClear()
+    vi.mocked(API.getAutomationLogs).mockClear()
   })
 
   describe("traverse and path steps", () => {
@@ -105,7 +102,7 @@ describe("automation store", () => {
         status: AutomationStatus.ERROR,
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith({
+      expect(API.getAutomationLogs).toHaveBeenCalledWith({
         automationId: "au_test_123",
         status: AutomationStatus.ERROR,
       })
@@ -122,7 +119,7 @@ describe("automation store", () => {
         statuses: failureStatuses,
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith({
+      expect(API.getAutomationLogs).toHaveBeenCalledWith({
         statuses: failureStatuses,
       })
     })
@@ -133,7 +130,7 @@ describe("automation store", () => {
         durationLte: 5000,
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith({
+      expect(API.getAutomationLogs).toHaveBeenCalledWith({
         durationGte: 1000,
         durationLte: 5000,
       })
@@ -145,7 +142,7 @@ describe("automation store", () => {
         attemptLte: 5,
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith({
+      expect(API.getAutomationLogs).toHaveBeenCalledWith({
         attemptGte: 1,
         attemptLte: 5,
       })
@@ -157,7 +154,7 @@ describe("automation store", () => {
         page: nextPageKey,
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith({
+      expect(API.getAutomationLogs).toHaveBeenCalledWith({
         page: nextPageKey,
       })
     })
@@ -174,7 +171,7 @@ describe("automation store", () => {
 
       await automationStore.actions.getLogs(testParams)
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledWith(
+      expect(API.getAutomationLogs).toHaveBeenCalledWith(
         expect.objectContaining(testParams)
       )
     })
@@ -184,7 +181,7 @@ describe("automation store", () => {
         automationId: "au_test",
       })
 
-      expect(mockGetAutomationLogs).toHaveBeenCalledTimes(1)
+      expect(API.getAutomationLogs).toHaveBeenCalledTimes(1)
     })
   })
 })
